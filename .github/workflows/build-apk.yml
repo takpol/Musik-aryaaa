@@ -1,4 +1,4 @@
-name: Universal Build APK (Auto-Detect)
+name: Universal Build APK (Deep Scan)
 
 on:
   push:
@@ -10,29 +10,42 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       framework: ${{ steps.check.outputs.framework }}
+      workdir: ${{ steps.check.outputs.workdir }}
     steps:
       - uses: actions/checkout@v4
-      - name: Detect Framework
+      - name: Deep Detect Framework
         id: check
         run: |
-          if [ -f "pubspec.yaml" ]; then
+          echo "=== Daftar File di Repositori ==="
+          find . -maxdepth 3 -not -path '*/.*'
+
+          if FILE=$(find . -maxdepth 3 -name "pubspec.yaml" | head -n 1) && [ -n "$FILE" ]; then
             echo "framework=flutter" >> $GITHUB_OUTPUT
-          elif [ -f "buildozer.spec" ]; then
+            echo "workdir=$(dirname "$FILE")" >> $GITHUB_OUTPUT
+          elif FILE=$(find . -maxdepth 3 -name "buildozer.spec" | head -n 1) && [ -n "$FILE" ]; then
             echo "framework=python" >> $GITHUB_OUTPUT
-          elif [ -f "capacitor.config.json" ] || [ -f "capacitor.config.ts" ]; then
+            echo "workdir=$(dirname "$FILE")" >> $GITHUB_OUTPUT
+          elif FILE=$(find . -maxdepth 3 -name "capacitor.config.*" | head -n 1) && [ -n "$FILE" ]; then
             echo "framework=capacitor" >> $GITHUB_OUTPUT
-          elif [ -f "package.json" ] && [ -d "android" ]; then
-            echo "framework=react-native" >> $GITHUB_OUTPUT
-          elif [ -f "gradlew" ] || [ -f "build.gradle" ] || [ -f "build.gradle.kts" ]; then
+            echo "workdir=$(dirname "$FILE")" >> $GITHUB_OUTPUT
+          elif FILE=$(find . -maxdepth 3 -name "gradlew" | head -n 1) && [ -n "$FILE" ]; then
             echo "framework=native" >> $GITHUB_OUTPUT
+            echo "workdir=$(dirname "$FILE")" >> $GITHUB_OUTPUT
+          elif FILE=$(find . -maxdepth 3 -name "index.html" | head -n 1) && [ -n "$FILE" ]; then
+            echo "framework=web-auto-apk" >> $GITHUB_OUTPUT
+            echo "workdir=$(dirname "$FILE")" >> $GITHUB_OUTPUT
           else
             echo "framework=unknown" >> $GITHUB_OUTPUT
+            echo "workdir=." >> $GITHUB_OUTPUT
           fi
 
   build-flutter:
     needs: detect
     if: needs.detect.outputs.framework == 'flutter'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ needs.detect.outputs.workdir }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -42,17 +55,19 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-      - run: flutter pub get
-      - run: flutter build apk --debug
+      - run: flutter pub get && flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:
           name: app-musik-flutter
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          path: ${{ needs.detect.outputs.workdir }}/build/app/outputs/flutter-apk/app-debug.apk
 
   build-native:
     needs: detect
     if: needs.detect.outputs.framework == 'native'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ needs.detect.outputs.workdir }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -63,64 +78,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-musik-native
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ needs.detect.outputs.workdir }}/app/build/outputs/apk/debug/app-debug.apk
 
-  build-react-native:
+  build-web-auto-apk:
     needs: detect
-    if: needs.detect.outputs.framework == 'react-native'
+    if: needs.detect.outputs.framework == 'web-auto-apk'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
-      - run: npm install
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Bungkus HTML/JS ke Capacitor APK Otomatis
+        run: |
+          mkdir -p web_dist
+          cp -r "${{ needs.detect.outputs.workdir }}"/* web_dist/ 2>/dev/null || true
+          npm init -y
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap init "Aplikasi Musik" "com.musik.app" --web-dir=web_dist
+          npx cap add android
+          npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: app-musik-rn
+          name: app-musik-web-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
-  build-capacitor:
-    needs: detect
-    if: needs.detect.outputs.framework == 'capacitor'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'zulu'
-          java-version: '17'
-      - run: npm install && npm run build && npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-musik-capacitor
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-
-  build-python:
-    needs: detect
-    if: needs.detect.outputs.framework == 'python'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-      - run: |
-          sudo apt update
-          sudo apt install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
-          pip install --upgrade buildozer cython==0.29.33
-          buildozer android debug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-musik-python
-          path: bin/*.apk
-          
