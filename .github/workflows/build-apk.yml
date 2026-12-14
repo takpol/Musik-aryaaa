@@ -1,4 +1,4 @@
-name: Auto-Unzip & Build APK
+name: Build Capacitor APK
 
 on:
   push:
@@ -16,78 +16,30 @@ jobs:
           mkdir -p extracted
           ZIP=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
           if [ -n "$ZIP" ]; then unzip -q "$ZIP" -d extracted; else cp -r ./* extracted/ 2>/dev/null || true; fi
-          find extracted -maxdepth 4
 
-      - name: Cek Framework
+      - name: Cari Folder Proyek
         id: check
         run: |
-          if F=$(find extracted -maxdepth 4 -name "pubspec.yaml" | head -n 1) && [ -n "$F" ]; then
-            echo "fw=flutter" >> $GITHUB_OUTPUT
-            echo "dir=$(dirname "$F")" >> $GITHUB_OUTPUT
-          elif F=$(find extracted -maxdepth 4 -name "buildozer.spec" | head -n 1) && [ -n "$F" ]; then
-            echo "fw=python" >> $GITHUB_OUTPUT
-            echo "dir=$(dirname "$F")" >> $GITHUB_OUTPUT
-          elif F=$(find extracted -maxdepth 4 -name "capacitor.config.*" | head -n 1) && [ -n "$F" ]; then
-            echo "fw=capacitor" >> $GITHUB_OUTPUT
-            echo "dir=$(dirname "$F")" >> $GITHUB_OUTPUT
-          elif F=$(find extracted -maxdepth 4 -name "gradlew" | head -n 1) && [ -n "$F" ]; then
-            echo "fw=native" >> $GITHUB_OUTPUT
-            echo "dir=$(dirname "$F")" >> $GITHUB_OUTPUT
-          elif F=$(find extracted -maxdepth 4 -name "index.html" | head -n 1) && [ -n "$F" ]; then
-            echo "fw=web" >> $GITHUB_OUTPUT
-            echo "dir=$(dirname "$F")" >> $GITHUB_OUTPUT
-          else
-            echo "fw=unknown" >> $GITHUB_OUTPUT
-            echo "dir=extracted" >> $GITHUB_OUTPUT
-          fi
+          F=$(find extracted -maxdepth 4 -name "capacitor.config.*" | head -n 1)
+          echo "dir=$(dirname "$F")" >> $GITHUB_OUTPUT
 
       - uses: actions/setup-java@v4
-        if: steps.check.outputs.fw == 'native' || steps.check.outputs.fw == 'capacitor' || steps.check.outputs.fw == 'web' || steps.check.outputs.fw == 'flutter'
         with:
           distribution: 'zulu'
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
-        if: steps.check.outputs.fw == 'flutter'
-        with:
-          channel: 'stable'
-
-      - name: Build Flutter
-        if: steps.check.outputs.fw == 'flutter'
-        working-directory: ${{ steps.check.outputs.dir }}
-        run: flutter pub get && flutter build apk --debug
-
-      - name: Build Native
-        if: steps.check.outputs.fw == 'native'
-        working-directory: ${{ steps.check.outputs.dir }}
-        run: chmod +x gradlew && ./gradlew assembleDebug
-
       - uses: actions/setup-node@v4
-        if: steps.check.outputs.fw == 'capacitor' || steps.check.outputs.fw == 'web'
         with:
           node-version: '22'
 
-      - name: Build Capacitor
-        if: steps.check.outputs.fw == 'capacitor'
+      - name: Setup & Build APK
         working-directory: ${{ steps.check.outputs.dir }}
-        run: npm install && (npm run build || true) && npx cap sync android && cd android && chmod +x gradlew && ./gradlew assembleDebug
-
-      - name: Build Web ke APK
-        if: steps.check.outputs.fw == 'web'
         run: |
-          mkdir -p web_dist
-          cp -r "${{ steps.check.outputs.dir }}"/* web_dist/
-          npm init -y && npm install @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init "Musik AR" "com.takpol.musikar" --web-dir=web_dist
-          npx cap add android && npx cap sync android
+          npm install
+          npm install @capacitor/android
+          if [ ! -d "android" ]; then npx cap add android; fi
+          npx cap sync android
           cd android && chmod +x gradlew && ./gradlew assembleDebug
-
-      - name: Build Python
-        if: steps.check.outputs.fw == 'python'
-        working-directory: ${{ steps.check.outputs.dir }}
-        run: |
-          sudo apt update && sudo apt install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
-          pip install --upgrade buildozer cython==0.29.33 && buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
