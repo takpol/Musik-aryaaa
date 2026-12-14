@@ -1,0 +1,126 @@
+name: Universal Build APK (Auto-Detect)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      framework: ${{ steps.check.outputs.framework }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect Framework
+        id: check
+        run: |
+          if [ -f "pubspec.yaml" ]; then
+            echo "framework=flutter" >> $GITHUB_OUTPUT
+          elif [ -f "buildozer.spec" ]; then
+            echo "framework=python" >> $GITHUB_OUTPUT
+          elif [ -f "capacitor.config.json" ] || [ -f "capacitor.config.ts" ]; then
+            echo "framework=capacitor" >> $GITHUB_OUTPUT
+          elif [ -f "package.json" ] && [ -d "android" ]; then
+            echo "framework=react-native" >> $GITHUB_OUTPUT
+          elif [ -f "gradlew" ] || [ -f "build.gradle" ] || [ -f "build.gradle.kts" ]; then
+            echo "framework=native" >> $GITHUB_OUTPUT
+          else
+            echo "framework=unknown" >> $GITHUB_OUTPUT
+          fi
+
+  build-flutter:
+    needs: detect
+    if: needs.detect.outputs.framework == 'flutter'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+      - run: flutter pub get
+      - run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-musik-flutter
+          path: build/app/outputs/flutter-apk/app-debug.apk
+
+  build-native:
+    needs: detect
+    if: needs.detect.outputs.framework == 'native'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - run: chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-musik-native
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+  build-react-native:
+    needs: detect
+    if: needs.detect.outputs.framework == 'react-native'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - run: npm install
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-musik-rn
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  build-capacitor:
+    needs: detect
+    if: needs.detect.outputs.framework == 'capacitor'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - run: npm install && npm run build && npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-musik-capacitor
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  build-python:
+    needs: detect
+    if: needs.detect.outputs.framework == 'python'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: |
+          sudo apt update
+          sudo apt install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+          pip install --upgrade buildozer cython==0.29.33
+          buildozer android debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-musik-python
+          path: bin/*.apk
+          
